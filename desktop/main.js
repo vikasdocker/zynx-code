@@ -346,9 +346,10 @@ function sessionCookie(response) {
 
 async function provisionDesktopToken(cookie) {
   if (!cookie) throw new Error('Zynx did not return a login session.');
+  const tokenName = ('Zynx Desktop · ' + os.hostname()).slice(0, 40);
   const { json: listed } = await serverRequest('GET', '/api/tokens', { cookie });
   for (const token of listed.tokens || []) {
-    if (token.name === 'Zynx Desktop') {
+    if (token.name === tokenName) {
       try {
         await serverRequest('DELETE', '/api/tokens/' + encodeURIComponent(token.id), { cookie });
       } catch {}
@@ -356,7 +357,7 @@ async function provisionDesktopToken(cookie) {
   }
   const { json } = await serverRequest('POST', '/api/tokens', {
     cookie,
-    body: { name: 'Zynx Desktop' },
+    body: { name: tokenName },
   });
   if (!json.token) throw new Error('Zynx did not return an API token.');
   const config = loadConfig();
