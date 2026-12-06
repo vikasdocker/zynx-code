@@ -1,0 +1,11 @@
+{
+  "name": "zynx-code",
+  "version": "1.8.0",
+  "description": "Zynx Code - an autonomous terminal coding agent powered by Zynx (Blueflutex)",
+  "license": "MIT",
+  "bin": { "zynx": "bin/zynx.js" },
+  "files": ["bin/", "src/", "docs/", "README.md"],
+  "scripts": { "test": "node --test tests/tools.test.js tests/permissions.test.js tests/secrets.test.js tests/skills-mcp.test.js tests/project.test.js tests/subagent.test.js tests/repl.test.js" },
+  "engines": { "node": ">=18" },
+  "keywords": ["cli", "coding-agent", "ai", "zynx", "blueflutex"]
+}

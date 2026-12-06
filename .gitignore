@@ -1,0 +1,10 @@
+node_modules/
+*.tgz
+release/
+release-win/
+release-macos/
+release-linux/
+.zynx/
+*.log
+.DS_Store
+Thumbs.db

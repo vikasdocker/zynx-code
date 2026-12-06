@@ -1,0 +1,117 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        node: [20, 22]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Unit + integration tests
+        run: npm test
+
+  package:
+    name: package (${{ matrix.platform }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, platform: win-x64 }
+          - { os: macos-latest, platform: mac-arm64 }
+          - { os: macos-13, platform: mac-intel }
+          - { os: ubuntu-latest, platform: linux-x64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64, experimental: true }
+          - { os: windows-11-arm, platform: win-arm64, experimental: true }
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Package
+        shell: bash
+        run: |
+          set -e
+          case "${{ matrix.platform }}" in
+            win-*) powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 ;;
+            mac-*) bash packaging/macos/build.sh ;;
+            linux-*) bash packaging/linux/build.sh ;;
+          esac
+
+      - name: Verify CLI starts
+        shell: bash
+        run: |
+          set -e
+          node bin/zynx.js --version
+          node bin/zynx.js --help > /dev/null
+          echo "version and help OK"
+
+      - name: Verify artifacts exist
+        shell: bash
+        run: |
+          set -e
+          shopt -s nullglob
+          files=(release-*/*)
+          if [ ${#files[@]} -eq 0 ]; then echo "No artifacts produced"; exit 1; fi
+          printf 'artifact: %s (%s bytes)\n' "${files[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zynx-code-${{ matrix.platform }}
+          path: release-*/*
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums and manifest
+        run: |
+          set -e
+          cd artifacts
+          find . -type f ! -name 'SHA256SUMS' ! -name 'release-manifest.json' -exec sha256sum {} \; | sed 's#  \./#  #' | sort -k2 > SHA256SUMS
+          VERSION="${GITHUB_REF_NAME#v}"
+          node -e '
+            const fs=require("fs");
+            const lines=fs.readFileSync("SHA256SUMS","utf8").trim().split("\n").filter(Boolean);
+            const artifacts=lines.map(l=>{const [sha256,name]=l.trim().split(/\s+/);return {name,sha256};});
+            fs.writeFileSync("release-manifest.json", JSON.stringify({version:process.argv[1],tag:process.argv[2],commit:process.argv[3],publishedAt:new Date().toISOString(),artifacts},null,2)+"\n");
+          ' "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+          cat release-manifest.json
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/**
