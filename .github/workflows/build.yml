@@ -65,9 +65,12 @@ jobs:
         if: startsWith(matrix.platform, 'win-')
         shell: pwsh
         run: |
-          choco install nsis -y --no-progress
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress }
+          if (-not (Test-Path $makensis)) { winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements }
+          if (-not (Test-Path $makensis)) { throw "NSIS is not available" }
           $arch = if ("${{ matrix.platform }}" -eq "win-arm64") { "arm64" } else { "x64" }
-          & "C:\Program Files (x86)\NSIS\makensis.exe" "/DARCH=$arch" packaging/windows/zynx.nsi
+          & $makensis "/DARCH=$arch" packaging/windows/zynx.nsi
           Get-ChildItem release-win
 
       - name: Verify CLI starts
