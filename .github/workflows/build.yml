@@ -45,6 +45,7 @@ jobs:
           - { os: ubuntu-24.04-arm, platform: linux-arm64, experimental: true }
           - { os: windows-11-arm, platform: win-arm64, experimental: true }
     runs-on: ${{ matrix.os }}
+    if: matrix.platform != 'mac-intel' || github.event_name == 'workflow_dispatch'
     continue-on-error: ${{ matrix.experimental == true }}
     steps:
       - uses: actions/checkout@v4

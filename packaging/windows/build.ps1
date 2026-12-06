@@ -7,13 +7,17 @@ $pkg = Get-Content "package.json" -Raw | ConvertFrom-Json
 $version = $pkg.version
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 
-npm pack | Out-Null
-$tgz = Get-ChildItem *.tgz | Select-Object -First 1
 $stage = Join-Path $env:TEMP ("zynx-win-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force $stage | Out-Null
-tar -xzf $tgz.FullName -C $stage --strip-components=1
-Copy-Item "packaging\windows\install.ps1", "packaging\windows\uninstall.ps1" $stage -Force
-$readme = @"
+try {
+  foreach ($item in @('bin', 'src', 'docs', 'package.json', 'README.md')) {
+    Copy-Item (Join-Path $root $item) -Destination $stage -Recurse -Force
+  }
+  Copy-Item (Join-Path $root 'packaging\windows\install.ps1') $stage -Force
+  Copy-Item (Join-Path $root 'packaging\windows\uninstall.ps1') $stage -Force
+  if (-not (Test-Path (Join-Path $stage 'bin\zynx.js'))) { throw "Staging failed: bin/zynx.js missing" }
+
+  $readme = @"
 Zynx Code v$version (Windows)
 ============================
 
@@ -28,10 +32,11 @@ Uninstall:
 
 Requires Node.js 18+: https://nodejs.org
 "@
-Set-Content -Path (Join-Path $stage "INSTALL.txt") -Value $readme -Encoding ASCII
-Compress-Archive -Path "$stage\*" -DestinationPath (Join-Path $OutDir "Zynx-Code-win-x64.zip") -Force
-Remove-Item $stage -Recurse -Force
-Remove-Item $tgz.FullName
+  Set-Content -Path (Join-Path $stage "INSTALL.txt") -Value $readme -Encoding ASCII
+  Compress-Archive -Path "$stage\*" -DestinationPath (Join-Path $OutDir "Zynx-Code-win-x64.zip") -Force
+} finally {
+  Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host "Windows artifacts in $OutDir" -ForegroundColor Green
 Get-ChildItem $OutDir | Select-Object Name, Length | Format-Table -AutoSize
