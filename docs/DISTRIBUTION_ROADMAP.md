@@ -8,6 +8,12 @@
 - [x] Portable install script (`install.sh` / `install.ps1` on the website)
 - [x] GitHub Actions build matrix workflow definition (`.github/workflows/release.yml`)
 
+## Verified by GitHub Actions (run 47615049669)
+- [x] Windows x64 + ARM64 package builds
+- [x] macOS Apple Silicon `.dmg` build
+- [x] Linux x64 + ARM64 `.deb`, `.rpm` and portable tarballs
+- [x] Test matrix: Windows / macOS / Linux x Node 20 + 22
+
 ## Next (requires hardware/CI that is not available here)
 - [ ] Self-contained executables (Node SEA) for Windows/macOS/Linux
 - [ ] MSI (WiX) / NSIS installer
