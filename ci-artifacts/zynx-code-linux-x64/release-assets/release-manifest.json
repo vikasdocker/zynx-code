@@ -1,0 +1,58 @@
+{
+    "commit":  "22dcaf9b57461bdb080b6718540cdca0383b7c8e",
+    "artifacts":  [
+                      {
+                          "sha256":  "b45ed993242cf55ee0242adc27d9483207034be38d74d1719bb673f00eec0c68",
+                          "name":  "SHA256SUMS",
+                          "size":  861
+                      },
+                      {
+                          "sha256":  "a0bd6aeb7fa84a5adcc20a8dfdf591501a3d8d95a9338e9b43287b9af479567c",
+                          "name":  "zynx-code-1.8.0-1.aarch64.rpm",
+                          "size":  47752
+                      },
+                      {
+                          "sha256":  "dd7309b88f7da43d0290e6ae9d672267b4a76789f3357752590b4a71b317a19c",
+                          "name":  "zynx-code-1.8.0-1.x86_64.rpm",
+                          "size":  44043
+                      },
+                      {
+                          "sha256":  "f49c183ef8329ed71d08f89a6d0853ab00cf74ab9666cbcbfc0174ebdb7b98c8",
+                          "name":  "zynx-code-1.8.0-linux-arm64.tar.gz",
+                          "size":  38754
+                      },
+                      {
+                          "sha256":  "4a4c117efba73708a0264197cd1f82da0c010f9f0f0799380c7bcfb4976854c5",
+                          "name":  "zynx-code-1.8.0-linux-x64.tar.gz",
+                          "size":  39054
+                      },
+                      {
+                          "sha256":  "d697c9293f785e1feb50731796e9f457086041222f69742247a4cdb210bedee5",
+                          "name":  "Zynx-Code-macOS-AppleSilicon.dmg",
+                          "size":  68925
+                      },
+                      {
+                          "sha256":  "45d8046027cd3726eabb548e721352ec808a5513aac98572e3456c7e97deca22",
+                          "name":  "Zynx-Code-win-arm64.zip",
+                          "size":  58171
+                      },
+                      {
+                          "sha256":  "f8fffa235f9c569666d239ae5172a4f974b6a8724cf6fcfd2b1279610b4a1426",
+                          "name":  "Zynx-Code-win-x64.zip",
+                          "size":  58171
+                      },
+                      {
+                          "sha256":  "eccc393617603a775a940c18d44b055d86673cc46a182641c052fac5d06903a5",
+                          "name":  "zynx-code_1.8.0_amd64.deb",
+                          "size":  34972
+                      },
+                      {
+                          "sha256":  "9418291a7dea9360fc144d6a2317e829acd61a2313569f137dc227633fef3217",
+                          "name":  "zynx-code_1.8.0_arm64.deb",
+                          "size":  34964
+                      }
+                  ],
+    "publishedAt":  "2026-12-06T05:56:10Z",
+    "version":  "1.8.0",
+    "tag":  "v1.8.0"
+}

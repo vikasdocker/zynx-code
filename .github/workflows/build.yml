@@ -96,6 +96,28 @@ jobs:
           path: release-*/*
           if-no-files-found: error
 
+  package-mac-intel:
+    name: package (mac-intel)
+    needs: test
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Package
+        run: bash packaging/macos/build.sh
+      - name: Verify CLI starts
+        run: |
+          node bin/zynx.js --version
+          node bin/zynx.js --help > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zynx-code-mac-intel
+          path: release-macos/*
+          if-no-files-found: error
+
   release:
     name: release
     needs: package
