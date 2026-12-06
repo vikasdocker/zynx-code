@@ -8,7 +8,7 @@
 !endif
 
 Name "${APPNAME}"
-OutFile "${__FILEDIR__}\..\..\release-win\Zynx-Code-Setup-${ARCH}.exe"
+OutFile "release-win\Zynx-Code-Setup-${ARCH}.exe"
 InstallDir "$LOCALAPPDATA\Blueflutex\Zynx"
 InstallDirRegKey HKCU "Software\Blueflutex\Zynx" "InstallDir"
 RequestExecutionLevel user
@@ -25,7 +25,7 @@ SetCompressor /SOLID lzma
 
 Section "Install"
   SetOutPath "$INSTDIR"
-  File /r "${__FILEDIR__}\..\..\release-win\stage\*"
+  File /r "release-win\stage\*"
   ExecWait 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\install.ps1" -InstallDir "$INSTDIR"' $0
   WriteRegStr HKCU "Software\Blueflutex\Zynx" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
