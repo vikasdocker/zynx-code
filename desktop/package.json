@@ -1,0 +1,64 @@
+{
+  "name": "zynx-desktop",
+  "version": "1.0.0",
+  "description": "Zynx Desktop - embedded chat for the Zynx coding agent",
+  "author": "Blueflutex",
+  "license": "MIT",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke-test",
+    "startup-test": "electron . --startup-test",
+    "ui-test": "electron . --ui-test",
+    "auth-test": "electron . --auth-test",
+    "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
+    "build": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "in.blueflutex.zynx.desktop",
+    "productName": "Zynx Desktop",
+    "copyright": "Copyright © 2026 Blueflutex",
+    "asar": true,
+    "directories": {
+      "output": "../release-desktop"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../src",
+        "to": "cli/src"
+      },
+      {
+        "from": "../bin",
+        "to": "cli/bin"
+      },
+      {
+        "from": "../package.json",
+        "to": "cli/package.json"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "Zynx Desktop.${ext}"
+    }
+  }
+}

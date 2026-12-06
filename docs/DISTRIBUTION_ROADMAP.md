@@ -19,7 +19,7 @@
 - [ ] MSI (WiX) / NSIS installer
 - [ ] macOS `.app` + `.dmg`, Developer ID signing + notarization
 - [ ] Linux `.deb` / `.rpm` / AppImage
-- [ ] Desktop launcher (Tauri)
+- [x] Desktop launcher (`desktop/`) - Electron chat panel sharing the same agent engine
 - [ ] ARM64 builds on native runners
 
 ## Release rule

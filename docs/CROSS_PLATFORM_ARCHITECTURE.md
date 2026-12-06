@@ -34,7 +34,7 @@ Nothing in `src/agent.js` calls an OS API directly. OS differences live in the a
 | Model provider | `src/api.js` → Zynx API (OpenAI-compatible upstream) | ✅ |
 | Local companion | `src/companion.js` + `/api/companion/*` relay | ✅ (outbound-only long-poll) |
 | Update manager | `zynx update` + `latest.json` manifest | ✅ (integrity-verified) |
-| Desktop launcher | not built | ⛔ roadmap |
+| Desktop launcher | `desktop/` (Electron chat panel) | ✅ embedded chat |
 | Native self-contained binaries | not built | ⛔ roadmap |
 
 ## Why no separate desktop backend

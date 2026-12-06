@@ -96,6 +96,30 @@ jobs:
           path: release-*/*
           if-no-files-found: error
 
+  desktop:
+    name: desktop (windows)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Desktop smoke test
+        working-directory: desktop
+        run: npm run smoke
+      - name: Build Zynx Desktop
+        working-directory: desktop
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zynx-desktop-win-x64
+          path: release-desktop/Zynx Desktop.exe
+          if-no-files-found: error
+
   package-mac-intel:
     name: package (mac-intel)
     needs: test
@@ -120,7 +144,7 @@ jobs:
 
   release:
     name: release
-    needs: package
+    needs: [package, desktop]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

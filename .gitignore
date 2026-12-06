@@ -4,6 +4,7 @@ release/
 release-win/
 release-macos/
 release-linux/
+release-desktop/
 .zynx/
 *.log
 .DS_Store
