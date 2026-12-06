@@ -163,7 +163,7 @@ jobs:
           node -e '
             const fs=require("fs");
             const lines=fs.readFileSync("SHA256SUMS","utf8").trim().split("\n").filter(Boolean);
-            const artifacts=lines.map(l=>{const [sha256,name]=l.trim().split(/\s+/);return {name,sha256};});
+            const artifacts=lines.map(l=>{const m=l.trim().match(/^([a-f0-9]{64})\s+(.+)$/i);return m?{name:m[2],sha256:m[1]}:null;}).filter(Boolean);
             fs.writeFileSync("release-manifest.json", JSON.stringify({version:process.argv[1],tag:process.argv[2],commit:process.argv[3],publishedAt:new Date().toISOString(),artifacts},null,2)+"\n");
           ' "$VERSION" "$GITHUB_REF_NAME" "$GITHUB_SHA"
           cat release-manifest.json
