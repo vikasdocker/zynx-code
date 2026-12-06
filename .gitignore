@@ -8,3 +8,8 @@ release-linux/
 *.log
 .DS_Store
 Thumbs.db
+ci-artifacts/
+release-assets/
+release-win/
+release-macos/
+release-linux/
