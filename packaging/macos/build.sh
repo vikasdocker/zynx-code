@@ -15,6 +15,13 @@ APP="$STAGE/Zynx.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app" "$OUT"
 
 cp -R "$ROOT/bin" "$ROOT/src" "$ROOT/package.json" "$ROOT/README.md" "$APP/Contents/Resources/app/"
+# Bundle the Node runtime so end users do not need Node installed.
+NODE_BIN="$(command -v node || true)"
+if [ -n "$NODE_BIN" ]; then
+  mkdir -p "$APP/Contents/Resources/app/runtime"
+  cp "$NODE_BIN" "$APP/Contents/Resources/app/runtime/node"
+  chmod +x "$APP/Contents/Resources/app/runtime/node"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -37,12 +44,14 @@ PLIST
 cat > "$APP/Contents/MacOS/Zynx" <<'LAUNCH'
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")/../Resources/app" && pwd)"
-if ! command -v node >/dev/null 2>&1; then
-  osascript -e 'display alert "Node.js required" message "Install Node.js 18+ from nodejs.org, then reopen Zynx."'
+NODE="$DIR/runtime/node"
+if [ ! -x "$NODE" ]; then NODE="$(command -v node || true)"; fi
+if [ -z "$NODE" ]; then
+  osascript -e 'display alert "Zynx runtime missing" message "Reinstall Zynx from the official DMG."'
   exit 1
 fi
-if [ -t 1 ]; then exec node "$DIR/bin/zynx.js"; fi
-osascript -e "tell application \"Terminal\" to do script \"cd ~ && node '$DIR/bin/zynx.js'\"" -e 'tell application "Terminal" to activate'
+if [ -t 1 ]; then exec "$NODE" "$DIR/bin/zynx.js"; fi
+osascript -e "tell application \"Terminal\" to do script \"cd ~ && '$NODE' '$DIR/bin/zynx.js'\"" -e 'tell application "Terminal" to activate'
 LAUNCH
 chmod +x "$APP/Contents/MacOS/Zynx"
 
@@ -56,7 +65,7 @@ if [ ! -d "$DIR" ]; then
   echo "Put this file next to Zynx.app and run it again."; read -r _; exit 1
 fi
 mkdir -p "$HOME/.local/bin"
-printf '#!/bin/sh\nexec node "%s/bin/zynx.js" "$@"\n' "$DIR" > "$HOME/.local/bin/zynx"
+printf '#!/bin/sh\nif [ -x "%s/runtime/node" ]; then exec "%s/runtime/node" "%s/bin/zynx.js" "$@"; fi\nexec node "%s/bin/zynx.js" "$@"\n' "$DIR" "$DIR" "$DIR" "$DIR" > "$HOME/.local/bin/zynx"
 chmod +x "$HOME/.local/bin/zynx"
 echo "Installed CLI: $HOME/.local/bin/zynx"
 echo "Add ~/.local/bin to PATH if needed, then run: zynx"

@@ -23,6 +23,14 @@ mkdir -p "$APP" "$PORT" "$OUT"
 
 cp -r "$ROOT/bin" "$ROOT/src" "$ROOT/package.json" "$ROOT/README.md" "$APP/"
 cp -r "$ROOT/bin" "$ROOT/src" "$ROOT/package.json" "$ROOT/README.md" "$PORT/"
+# Bundle the Node runtime so end users do not need Node installed.
+NODE_BIN="$(command -v node || true)"
+if [ -n "$NODE_BIN" ]; then
+  mkdir -p "$APP/runtime" "$PORT/runtime"
+  cp "$NODE_BIN" "$APP/runtime/node"
+  cp "$NODE_BIN" "$PORT/runtime/node"
+  chmod +x "$APP/runtime/node" "$PORT/runtime/node"
+fi
 
 cat > "$PORT/install.sh" <<'SH'
 #!/bin/sh
@@ -34,6 +42,7 @@ mkdir -p "$DIR" "$BIN"
 cp -r "$(dirname "$0")/bin" "$(dirname "$0")/src" "$(dirname "$0")/package.json" "$DIR/"
 cat > "$BIN/zynx" <<EOF
 #!/bin/sh
+if [ -x "$DIR/runtime/node" ]; then exec "$DIR/runtime/node" "$DIR/bin/zynx.js" "\$@"; fi
 exec node "$DIR/bin/zynx.js" "\$@"
 EOF
 chmod +x "$BIN/zynx"
@@ -50,6 +59,7 @@ mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/opt"
 cp -r "$APP" "$DEB/opt/"
 cat > "$DEB/usr/bin/zynx" <<'SH'
 #!/bin/sh
+if [ -x /opt/zynx-code/runtime/node ]; then exec /opt/zynx-code/runtime/node /opt/zynx-code/bin/zynx.js "$@"; fi
 exec node /opt/zynx-code/bin/zynx.js "$@"
 SH
 chmod +x "$DEB/usr/bin/zynx"
@@ -98,7 +108,7 @@ project-intelligence, MCP and subagent tools.
 %install
 mkdir -p %{buildroot}/opt/zynx-code %{buildroot}/usr/bin
 cp -r bin src package.json README.md %{buildroot}/opt/zynx-code/
-printf '#!/bin/sh\nexec node /opt/zynx-code/bin/zynx.js "\$@"\n' > %{buildroot}/usr/bin/zynx
+printf '#!/bin/sh\nif [ -x /opt/zynx-code/runtime/node ]; then exec /opt/zynx-code/runtime/node /opt/zynx-code/bin/zynx.js "\$@"; fi\nexec node /opt/zynx-code/bin/zynx.js "\$@"\n' > %{buildroot}/usr/bin/zynx
 chmod +x %{buildroot}/usr/bin/zynx
 
 %files

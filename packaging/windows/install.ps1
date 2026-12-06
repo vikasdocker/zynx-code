@@ -1,4 +1,4 @@
-# Zynx Code installer (Windows, per-user by default)
+# Zynx Code installer (Windows, per-user by default) - uses the bundled Node runtime.
 param(
   [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Blueflutex\Zynx"),
   [string]$Source = "",
@@ -6,29 +6,40 @@ param(
   [switch]$DesktopShortcut
 )
 $ErrorActionPreference = "Stop"
-if (-not $Source) { $Source = "https://zynx.blueflutex.in/downloads/zynx-code.tgz" }
-
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw "Node.js 18+ is required: https://nodejs.org" }
 if ($env:OS -ne "Windows_NT") { throw "This installer is for Windows. On macOS/Linux use install.sh." }
 
 $appDir = Join-Path $InstallDir "app"
 $binDir = Join-Path $InstallDir "bin"
-$tgz = Join-Path $env:TEMP ("zynx-install-" + [guid]::NewGuid().ToString("N") + ".tgz")
 
-if ($Source -match '^https?://') {
-  Write-Host "Downloading Zynx Code..."
-  Invoke-WebRequest -Uri $Source -OutFile $tgz -UseBasicParsing
-} else {
-  Copy-Item -LiteralPath $Source -Destination $tgz -Force
+if ($Source) {
+  $tgz = Join-Path $env:TEMP ("zynx-install-" + [guid]::NewGuid().ToString("N") + ".tgz")
+  if ($Source -match '^https?://') {
+    Write-Host "Downloading Zynx Code..."
+    Invoke-WebRequest -Uri $Source -OutFile $tgz -UseBasicParsing
+  } else {
+    Copy-Item -LiteralPath $Source -Destination $tgz -Force
+  }
+  New-Item -ItemType Directory -Force -Path $appDir | Out-Null
+  Get-ChildItem -LiteralPath $appDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+  tar -xzf $tgz -C $appDir --strip-components=1
+  Remove-Item -LiteralPath $tgz -Force
 }
+New-Item -ItemType Directory -Force -Path $binDir | Out-Null
 
-New-Item -ItemType Directory -Force -Path $appDir, $binDir | Out-Null
-Get-ChildItem -LiteralPath $appDir -Force -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
-tar -xzf $tgz -C $appDir --strip-components=1
-Remove-Item -LiteralPath $tgz -Force
+# Support both layouts: $InstallDir\app\... (tgz install) and $InstallDir\... (portable zip).
+if (-not (Test-Path (Join-Path $appDir "bin\zynx.js")) -and (Test-Path (Join-Path $InstallDir "bin\zynx.js"))) { $appDir = $InstallDir }
 
-Set-Content -Path (Join-Path $binDir "zynx.cmd") -Encoding ASCII -Value "@echo off`r`nnode `"$appDir\bin\zynx.js`" %*"
-Set-Content -Path (Join-Path $binDir "zynx.ps1") -Encoding ASCII -Value "& node `"$appDir\bin\zynx.js`" @args"
+$nodeExe = Join-Path $appDir "runtime\node.exe"
+if (-not (Test-Path $nodeExe)) {
+  # Fallback for a payload without the bundled runtime: use Node from PATH.
+  $sys = Get-Command node -ErrorAction SilentlyContinue
+  if (-not $sys) { throw "No bundled runtime and Node.js is not installed: https://nodejs.org" }
+  $nodeExe = $sys.Source
+}
+if (-not (Test-Path (Join-Path $appDir "bin\zynx.js"))) { throw "Install payload is incomplete: bin/zynx.js missing" }
+
+Set-Content -Path (Join-Path $binDir "zynx.cmd") -Encoding ASCII -Value "@echo off`r`n`"$nodeExe`" `"$appDir\bin\zynx.js`" %*"
+Set-Content -Path (Join-Path $binDir "zynx.ps1") -Encoding ASCII -Value "& `"$nodeExe`" `"$appDir\bin\zynx.js`" @args"
 
 if (-not $NoPath) {
   $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -53,7 +64,11 @@ if ($DesktopShortcut) {
   $desk.Save()
 }
 
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot "uninstall.ps1") -Destination (Join-Path $InstallDir "uninstall.ps1") -Force
+$uninstSrc = Join-Path $PSScriptRoot "uninstall.ps1"
+$uninstDst = Join-Path $InstallDir "uninstall.ps1"
+if ([System.IO.Path]::GetFullPath($uninstSrc) -ne [System.IO.Path]::GetFullPath($uninstDst)) {
+  Copy-Item -LiteralPath $uninstSrc -Destination $uninstDst -Force
+}
 $version = (Get-Content (Join-Path $appDir "package.json") -Raw | ConvertFrom-Json).version
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ZynxCode"
 New-Item -Path $key -Force | Out-Null

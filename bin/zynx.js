@@ -26,7 +26,7 @@ const { projectTools } = require('../src/tools/project');
 const { subagentTools } = require('../src/tools/subagent');
 const sessionStore = require('../src/session');
 
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 
 function defaultShellName() {
   return process.platform === 'win32' ? 'powershell' : 'bash';

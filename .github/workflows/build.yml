@@ -61,6 +61,15 @@ jobs:
             linux-*) bash packaging/linux/build.sh ;;
           esac
 
+      - name: Windows installer (NSIS)
+        if: startsWith(matrix.platform, 'win-')
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          $arch = if ("${{ matrix.platform }}" -eq "win-arm64") { "arm64" } else { "x64" }
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "/DARCH=$arch" packaging/windows/zynx.nsi
+          Get-ChildItem release-win
+
       - name: Verify CLI starts
         shell: bash
         run: |
