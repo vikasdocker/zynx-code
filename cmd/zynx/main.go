@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.3.0"
+const version = "2.4.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -101,7 +101,47 @@ func getJSON(path string) (map[string]any, error) {
 	return m, nil
 }
 
+func activeProvider() (Provider, bool) {
+	cfg := loadConfig()
+	if cfg.Provider == "" || cfg.Providers == nil { return Provider{}, false }
+	p, ok := cfg.Providers[cfg.Provider]
+	if !ok || p.APIURL == "" { return Provider{}, false }
+	return p, true
+}
+
 func streamChat(messages []chatMsg, model string, onDelta func(string)) error {
+	// direct OpenAI-compatible provider if configured
+	if p, ok := activeProvider(); ok && p.APIKey != "" {
+		useModel := model
+		if useModel == "" { useModel = p.Model }
+		payload := map[string]any{"model": useModel, "messages": messages, "stream": true}
+		b, _ := json.Marshal(payload)
+		req, err := http.NewRequest("POST", strings.TrimRight(p.APIURL, "/"), bytes.NewReader(b))
+		if err != nil { return err }
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+p.APIKey)
+		resp, err := (&http.Client{Timeout:0}).Do(req)
+		if err != nil { return err }
+		defer resp.Body.Close()
+		if resp.StatusCode >= 400 { bb,_ := io.ReadAll(resp.Body); return fmt.Errorf("provider HTTP %d: %s", resp.StatusCode, string(bb)) }
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte,0,64*1024), 2*1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") { continue }
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "" || data == "[DONE]" { if data=="[DONE]" { return nil }; continue }
+			var ev map[string]any
+			if err := json.Unmarshal([]byte(data), &ev); err != nil { continue }
+			if choices, _ := ev["choices"].([]any); len(choices) > 0 {
+				ch, _ := choices[0].(map[string]any)
+				delta, _ := ch["delta"].(map[string]any)
+				if txt, _ := delta["content"].(string); txt != "" { onDelta(txt) }
+			}
+		}
+		return scanner.Err()
+	}
+
 	payload := map[string]any{"messages": messages, "stream": true}
 	if model != "" { payload["model"] = model }
 	resp, err := apiRequest("POST", "/api/cli/chat", payload, true, 0)
@@ -168,9 +208,11 @@ func extractToolCall(text string) (*ToolCall, string) {
 	return &tc, clean
 }
 
+type PathRule struct { Pattern string `json:"pattern"`; Action string `json:"action"` } // allow|ask|deny
 type Perms struct {
 	Mode  string            `json:"mode"` // ask|auto
 	Tools map[string]string `json:"tools,omitempty"` // allow|ask|deny
+	Paths []PathRule        `json:"paths,omitempty"`
 }
 func permsPath() string { return filepath.Join(homeDir(), ".zynx", "permissions.json") }
 func loadPerms() Perms {
@@ -182,13 +224,32 @@ func loadPerms() Perms {
 	return pr
 }
 func savePerms(pr Perms) error { if err:=os.MkdirAll(filepath.Dir(permsPath()),0o755); err!=nil { return err }; b,_:=json.MarshalIndent(pr,"","  "); return os.WriteFile(permsPath(),b,0o600) }
-func permAllows(tool string, autoYes bool) bool {
+func matchPathRule(pattern, path string) bool {
+	if pattern=="" { return false }
+	if pattern=="*" { return true }
+	if strings.HasSuffix(pattern, "/**") { prefix := strings.TrimSuffix(pattern, "/**"); return strings.HasPrefix(path, prefix) }
+	if strings.HasSuffix(pattern, "*") { prefix := strings.TrimSuffix(pattern, "*"); return strings.HasPrefix(path, prefix) }
+	return path==pattern || strings.HasPrefix(path, pattern+"/")
+}
+func permAllows(tool string, path string, autoYes bool) bool {
 	pr := loadPerms()
-	if autoYes || pr.Mode=="auto" { return tool!="deny" }
+	if autoYes || pr.Mode=="auto" { return true }
+	// path rules first for file ops
+	if path != "" {
+		for _,r := range pr.Paths {
+			if matchPathRule(r.Pattern, path) {
+				if r.Action=="allow" { return true }
+				if r.Action=="deny" { return false }
+				// ask
+				fmt.Fprintf(os.Stderr, "[permission] allow %s on %s? [y/N]: ", tool, path)
+				reader := bufio.NewReader(os.Stdin); line,_ := reader.ReadString('\n'); line=strings.TrimSpace(strings.ToLower(line))
+				return line=="y" || line=="yes"
+			}
+		}
+	}
 	v := pr.Tools[tool]
 	if v=="allow" { return true }
 	if v=="deny" { return false }
-	// default: ask for shell/write/edit, allow reads
 	if tool=="run_shell" || tool=="write_file" || tool=="edit_file" { v="ask" } else { v="allow" }
 	if v=="allow" { return true }
 	if v=="deny" { return false }
@@ -352,7 +413,8 @@ func toolRunShell(args map[string]any, autoYes bool) (string, error) {
 	return out, nil
 }
 func runTool(tc ToolCall, autoYes bool) string {
-	if !permAllows(tc.Tool, autoYes) { return "TOOL ERROR: denied by permission policy" }
+	pathArg := fmt.Sprint(tc.Args["path"])
+	if !permAllows(tc.Tool, pathArg, autoYes) { return "TOOL ERROR: denied by permission policy" }
 	var out string
 	var err error
 	switch tc.Tool {
