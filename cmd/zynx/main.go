@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.8.0"
+const version = "2.9.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -848,6 +848,11 @@ func main() {
 				if err != nil { return err }
 				if jsonFlag { b,_ := json.Marshal(map[string]any{"model":model,"reply":final}); fmt.Println(string(b)) }
 				return nil
+			}
+			fi, _ := os.Stdin.Stat()
+			isTTY := (fi.Mode() & os.ModeCharDevice) != 0
+			if isTTY && !jsonFlag {
+				return runTUI(model, systemFlag, autoYes)
 			}
 			return runInteractive(model, systemFlag, autoYes, jsonFlag, sessionFlag)
 		},
