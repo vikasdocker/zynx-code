@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.11.0"
+const version = "2.11.1"
 
 type Provider struct {
 	Name    string `json:"name"`

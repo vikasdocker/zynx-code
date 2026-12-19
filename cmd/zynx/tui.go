@@ -38,7 +38,7 @@ func newTUI(model, system string, autoYes bool) tuiModel {
 	ta.SetHeight(3)
 	ta.ShowLineNumbers = false
 	vp := viewport.New(80, 20)
-	vp.SetContent("Zynx TUI v"+version+"\nType a message. Ctrl+C quit.")
+	vp.SetContent("Zynx TUI v"+version+"\n\nHi, welcome to Zynx.\nYour personal coding agent.\n\nType a message and press Enter. Ctrl+C quit.")
 	sys := buildSystemPrompt(system)
 	return tuiModel{vp:vp, ta:ta, model:model, system:system, autoYes:autoYes, status:"ready", history: []chatMsg{{Role:"system", Content:sys}}}
 }
@@ -129,7 +129,7 @@ func (m tuiModel) renderMessages() string {
 }
 
 func (m tuiModel) View() string {
-	status := lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Render(" " + m.status + "  |  Enter send  Ctrl+C quit ")
+	status := lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Render(" " + m.status + "  |  Enter send  Ctrl+C quit  |  zynx doctor  zynx login ")
 	return fmt.Sprintf("%s\n%s\n%s", m.vp.View(), m.ta.View(), status)
 }
 
