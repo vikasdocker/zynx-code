@@ -605,15 +605,19 @@ func printHelp() {
 }
 
 func runInteractive(model string, system string, autoYes bool, jsonOut bool, sessionID string) error {
-	if token() == "" { return fmt.Errorf("not logged in. Run: zynx login") }
 	sess := newSession()
 	if sessionID != "" {
 		if s, err := loadSession(sessionID); err == nil { sess = s }
 	}
 	sys := buildSystemPrompt(system)
 	if len(sess.Messages) == 0 { sess.Messages = []chatMsg{{Role:"system", Content:sys}} } else { sess.Messages[0] = chatMsg{Role:"system", Content:sys} }
-	fmt.Println("Zynx Code (Go) v"+version+"  session:", sess.ID)
-	fmt.Println("Type message. /help for commands.")
+	fmt.Println()
+	fmt.Println("  Hi, welcome to Zynx.")
+	fmt.Println("  Your personal coding agent in the terminal.")
+	fmt.Println()
+	fmt.Println("  session:", sess.ID)
+	fmt.Println("  Type a message, or /help for commands.")
+	if token() == "" { fmt.Println("  Tip: run `zynx login` to sync your account and higher limits.") }
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte,0,64*1024), 2*1024*1024)
 	for {
@@ -780,7 +784,6 @@ func main() {
 			if model == "" { model = cfg.Model }
 			autoYes := yesFlag
 			if len(args) > 0 {
-				if token() == "" { return fmt.Errorf("not logged in. Run: zynx login") }
 				prompt := strings.Join(args, " ")
 				sys := buildSystemPrompt(systemFlag)
 				history := []chatMsg{{Role:"system", Content:sys}, {Role:"user", Content:prompt}}

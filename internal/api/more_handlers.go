@@ -135,9 +135,16 @@ func (s *Server) handleTokenByID(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCliChat(w http.ResponseWriter, r *http.Request) {
 	if r.Method!=http.MethodPost { s.errJSON(w,405,"Method not allowed"); return }
 	u,tok := s.getAPIUser(r)
-	if u==nil { s.errJSON(w,401,"Invalid API token. Run: zynx login"); return }
 	if s.limitOr429(w,r,"cli-ip",60,time.Minute) { return }
-	if s.limitOr429(w,r,"cli-token:"+tok.ID,30,time.Minute) { return }
+	kind := "guest"
+	key := "ip:" + clientIP(r)
+	if u!=nil && tok!=nil {
+		kind = "user"
+		key = "user:"+u.ID
+		if s.limitOr429(w,r,"cli-token:"+tok.ID,30,time.Minute) { return }
+	} else {
+		if s.limitOr429(w,r,"cli-guest",20,time.Minute) { return }
+	}
 	var body struct{ Messages []chat.Message `json:"messages"`; Temperature *float64 `json:"temperature"` }
 	if err := readJSON(r,&body); err != nil { s.errJSON(w,400,err.Error()); return }
 	if len(body.Messages)==0 { s.errJSON(w,400,"messages required"); return }
@@ -146,10 +153,9 @@ func (s *Server) handleCliChat(w http.ResponseWriter, r *http.Request) {
 	start := 0; if len(body.Messages)>60 { start=len(body.Messages)-60 }
 	for _,m := range body.Messages[start:] { role:="user"; if m.Role=="assistant" { role="assistant" } else if m.Role=="system" { role="system" }; content:=m.Content; if len(content)>32000 { content=content[:32000] }; if strings.TrimSpace(content)=="" { continue }; clean=append(clean, chat.Message{Role:role,Content:content}) }
 	if len(clean)==0 { s.errJSON(w,400,"No valid messages"); return }
-	ok,snap := s.chargeUsage("user:"+u.ID,"user", messageUnits(clean))
-	if !ok { s.json(w,429,usageErrorPayload(snap), map[string]string{"Retry-After": fmt.Sprintf("%v", snap["resetSessionIn"])}); return }
-	now := store.NowISOms(); tokenID:=tok.ID
-	_ = s.store.Update(func(db *store.DB) error { for i:=range db.APITokens { if db.APITokens[i].ID==tokenID { db.APITokens[i].LastUsedAt=now } }; return nil })
+	okCharge,snap := s.chargeUsage(key,kind, messageUnits(clean))
+	if !okCharge { s.json(w,429,usageErrorPayload(snap), map[string]string{"Retry-After": fmt.Sprintf("%v", snap["resetSessionIn"])}); return }
+	if tok!=nil { now := store.NowISOms(); tokenID:=tok.ID; _ = s.store.Update(func(db *store.DB) error { for i:=range db.APITokens { if db.APITokens[i].ID==tokenID { db.APITokens[i].LastUsedAt=now } }; return nil }) }
 	temp := 0.3; if body.Temperature!=nil { t:=*body.Temperature; if t<0 { t=0 }; if t>1.2 { t=1.2 }; temp=t }
 	s.relayChat(w,r,clean,temp,nil,"",false)
 }
