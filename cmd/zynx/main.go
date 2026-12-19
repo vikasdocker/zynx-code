@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.4.0"
+const version = "2.5.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -868,7 +868,25 @@ func main() {
 		}
 	}})
 
-	root.AddCommand(&cobra.Command{Use:"mcp", Short:"Manage MCP/plugin servers (config)", RunE: func(cmd *cobra.Command, args []string) error {
+	mcpCall := func(s MCPServer, method string, params any, id int) (map[string]any, error) {
+		cmd := exec.Command(s.Command, s.Args...)
+		cmd.Env = append(os.Environ(), s.Env...)
+		stdin, err := cmd.StdinPipe(); if err != nil { return nil, err }
+		stdout, err := cmd.StdoutPipe(); if err != nil { return nil, err }
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil { return nil, err }
+		enc := json.NewEncoder(stdin)
+		dec := json.NewDecoder(bufio.NewReader(stdout))
+		msg := map[string]any{"jsonrpc":"2.0","id":id,"method":method,"params":params}
+		if err := enc.Encode(msg); err != nil { return nil, err }
+		// read lines until matching id
+		for {
+			var resp map[string]any
+			if err := dec.Decode(&resp); err != nil { _ = cmd.Process.Kill(); return nil, err }
+			if rid, ok := resp["id"]; ok && fmt.Sprint(rid) == fmt.Sprint(id) { _ = stdin.Close(); _ = cmd.Process.Kill(); return resp, nil }
+		}
+	}
+	root.AddCommand(&cobra.Command{Use:"mcp", Short:"Manage/call MCP servers (stdio JSON-RPC)", RunE: func(cmd *cobra.Command, args []string) error {
 		cfg := loadConfig(); if cfg.MCPServers==nil { cfg.MCPServers = map[string]MCPServer{} }
 		if len(args)==0 { b,_:=json.MarshalIndent(cfg.MCPServers,"","  "); fmt.Println(string(b)); return nil }
 		switch args[0] {
@@ -879,8 +897,24 @@ func main() {
 		case "remove":
 			if len(args)<2 { return fmt.Errorf("usage: zynx mcp remove <name>") }
 			delete(cfg.MCPServers,args[1]); return saveConfig(cfg)
+		case "tools":
+			if len(args)<2 { return fmt.Errorf("usage: zynx mcp tools <name>") }
+			s,ok := cfg.MCPServers[args[1]]; if !ok { return fmt.Errorf("unknown mcp server: %s", args[1]) }
+			_, _ = mcpCall(s, "initialize", map[string]any{"protocolVersion":"2024-11-05","capabilities":map[string]any{},"clientInfo":map[string]any{"name":"zynx","version":version}}, 1)
+			resp, err := mcpCall(s, "tools/list", map[string]any{}, 2)
+			if err != nil { return err }
+			b,_ := json.MarshalIndent(resp,"","  "); fmt.Println(string(b)); return nil
+		case "call":
+			if len(args)<4 { return fmt.Errorf("usage: zynx mcp call <name> <tool> <json-args>") }
+			s,ok := cfg.MCPServers[args[1]]; if !ok { return fmt.Errorf("unknown mcp server: %s", args[1]) }
+			var toolArgs map[string]any
+			if err := json.Unmarshal([]byte(args[3]), &toolArgs); err != nil { return fmt.Errorf("invalid json args: %w", err) }
+			_, _ = mcpCall(s, "initialize", map[string]any{"protocolVersion":"2024-11-05","capabilities":map[string]any{},"clientInfo":map[string]any{"name":"zynx","version":version}}, 1)
+			resp, err := mcpCall(s, "tools/call", map[string]any{"name":args[2], "arguments":toolArgs}, 2)
+			if err != nil { return err }
+			b,_ := json.MarshalIndent(resp,"","  "); fmt.Println(string(b)); return nil
 		default:
-			return fmt.Errorf("usage: zynx mcp [add|remove] ...")
+			return fmt.Errorf("usage: zynx mcp [add|remove|tools|call] ...")
 		}
 	}})
 
