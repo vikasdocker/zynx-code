@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.10.0"
+const version = "2.11.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -1039,6 +1039,17 @@ func main() {
 		return fmt.Errorf("usage: zynx permissions [auto|ask] | zynx permissions <tool> <allow|ask|deny>")
 	}})
 
+	root.AddCommand(&cobra.Command{Use:"doctor", Short:"Check environment and Zynx setup", RunE: func(cmd *cobra.Command, args []string) error {
+		fmt.Println("Zynx doctor")
+		fmt.Println("Version:", version)
+		fmt.Println("API:", apiURL())
+		if token()=="" { fmt.Println("Auth: guest (ok). Run `zynx login` for account/higher limits.") } else { fmt.Println("Auth: token configured") }
+		for _,c := range []string{"git","go","node","python3","rg"} { pth,err := exec.LookPath(c); if err!=nil { fmt.Println(c+": not found") } else { fmt.Println(c+":", pth) } }
+		// API health
+		resp, err := apiRequest("GET","/api/health",nil,false,10*time.Second)
+		if err!=nil { fmt.Println("API health: error", err) } else { b,_:=io.ReadAll(resp.Body); resp.Body.Close(); fmt.Println("API health:", strings.TrimSpace(string(b))) }
+		return nil
+	}})
 	root.AddCommand(&cobra.Command{Use:"undo", Short:"Undo last file change made by Zynx tools", RunE: func(cmd *cobra.Command, args []string) error {
 		msg,err := undoLastChange(); if err!=nil { return err }; fmt.Println(msg); return nil
 	}})
