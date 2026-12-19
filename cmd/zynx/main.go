@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.7.0"
+const version = "2.8.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -708,24 +708,73 @@ func runInteractive(model string, system string, autoYes bool, jsonOut bool, ses
 		_ = saveSession(sess)
 	}
 }
+func openBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	case "darwin":
+		cmd = exec.Command("open", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	_ = cmd.Start()
+}
+
 func doLogin(tokenArg string) error {
 	cfg := loadConfig()
 	t := strings.TrimSpace(tokenArg)
-	if t == "" {
-		fmt.Print("Enter your Zynx API token: ")
-		reader := bufio.NewReader(os.Stdin)
-		line, _ := reader.ReadString('\n')
-		t = strings.TrimSpace(line)
+	if t != "" {
+		cfg.Token = t
+		if err := saveConfig(cfg); err != nil { return err }
+		me, err := getJSON("/api/cli/me")
+		if err != nil { return fmt.Errorf("saved token but verification failed: %w", err) }
+		name := "user"
+		if u, ok := me["user"].(map[string]any); ok { if n,_ := u["name"].(string); n!="" { name=n } }
+		fmt.Println("Logged in as", name)
+		return nil
 	}
-	if t == "" { return fmt.Errorf("token required") }
-	cfg.Token = t
-	if err := saveConfig(cfg); err != nil { return err }
-	me, err := getJSON("/api/cli/me")
-	if err != nil { return fmt.Errorf("saved token but verification failed: %w", err) }
-	name := "user"
-	if u, ok := me["user"].(map[string]any); ok { if n,_ := u["name"].(string); n!="" { name=n } }
-	fmt.Println("Logged in as", name)
-	return nil
+
+	// browser/device login flow
+	installID := "cli-" + fmt.Sprint(time.Now().UnixNano())
+	resp, err := apiRequest("POST", "/api/desktop/auth/start", map[string]any{"installId": installID}, false, 30*time.Second)
+	if err != nil { return err }
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	var start map[string]any
+	_ = json.Unmarshal(b, &start)
+	if resp.StatusCode >= 400 {
+		if e,ok := start["error"].(string); ok { return fmt.Errorf("%s", e) }
+		return fmt.Errorf("login start failed (%d)", resp.StatusCode)
+	}
+	deviceCode, _ := start["deviceCode"].(string)
+	userCode, _ := start["userCode"].(string)
+	if deviceCode == "" || userCode == "" { return fmt.Errorf("login start failed") }
+	url := apiURL() + "/?desktop_code=" + userCode
+	fmt.Println("Opening browser to sign in...")
+	fmt.Println("If browser does not open, visit:")
+	fmt.Println(url)
+	fmt.Println("Code:", userCode)
+	openBrowser(url)
+	for i:=0; i<120; i++ {
+		time.Sleep(3 * time.Second)
+		r2, err := apiRequest("POST", "/api/desktop/auth/poll", map[string]any{"deviceCode": deviceCode}, false, 30*time.Second)
+		if err != nil { continue }
+		bb, _ := io.ReadAll(r2.Body); r2.Body.Close()
+		var poll map[string]any; _ = json.Unmarshal(bb, &poll)
+		if tok, ok := poll["token"].(string); ok && tok != "" {
+			cfg.Token = tok
+			if err := saveConfig(cfg); err != nil { return err }
+			me, err := getJSON("/api/cli/me")
+			if err == nil {
+				if u, ok := me["user"].(map[string]any); ok { fmt.Println("Logged in as", fmt.Sprint(u["name"])) ; return nil }
+			}
+			fmt.Println("Logged in.")
+			return nil
+		}
+		if errStr, _ := poll["error"].(string); errStr == "expired" { return fmt.Errorf("login expired, try again") }
+	}
+	return fmt.Errorf("login timed out")
 }
 
 func doConnect() error {
