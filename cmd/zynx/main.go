@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.9.0"
+const version = "2.10.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -201,6 +201,8 @@ Tools:
 - search_files {query, path?, max?} -> ripgrep/grep search results
 - run_shell {command} -> runs shell command (requires confirmation unless --yes)
 - project_map {path?, max?} -> quick project file map
+- mcp_call {server, tool, arguments?} -> call a configured MCP server tool
+- diagnostics {path?} -> run project diagnostics (go vet/tsc/eslint as available)
 Rules: Use tools for real file/system tasks. Prefer edit_file over write_file for small changes. After tool result, continue. When done, answer normally (no tool block). Never invent tool results.`
 }
 
@@ -440,7 +442,31 @@ func runTool(tc ToolCall, autoYes bool) string {
 	case "list_dir": out, err = toolListDir(tc.Args)
 	case "search_files": out, err = toolSearchFiles(tc.Args)
 	case "project_map": out, err = toolProjectMap(tc.Args)
+	case "diagnostics":
+		cwd,_ := os.Getwd()
+		checks := []struct{name,cmd,when string}{{"go vet","go vet ./...","go.mod"},{"typescript","npx -y tsc --noEmit","tsconfig.json"},{"eslint","npx -y eslint . --ext .js,.ts,.tsx","package.json"}}
+		var parts []string
+		for _,c := range checks { if _,e:=os.Stat(filepath.Join(cwd,c.when)); e!=nil { continue }; cmdParts:=strings.Fields(c.cmd); cmd:=exec.Command(cmdParts[0],cmdParts[1:]...); cmd.Dir=cwd; b,_:=cmd.CombinedOutput(); s:=string(b); if len(s)>4000 { s=s[:4000]+"...[truncated]" }; parts=append(parts,"==> "+c.name+"\n"+s) }
+		if len(parts)==0 { out="No diagnostics detected." } else { out=strings.Join(parts,"\n") }
 	case "run_shell": out, err = toolRunShell(tc.Args, autoYes)
+	case "mcp_call":
+		server := fmt.Sprint(tc.Args["server"]); tool := fmt.Sprint(tc.Args["tool"])
+		cfg := loadConfig(); if cfg.MCPServers==nil { return "TOOL ERROR: no mcp servers configured" }
+		s,ok := cfg.MCPServers[server]; if !ok { err = fmt.Errorf("unknown mcp server: %s", server); break }
+		toolArgs, _ := tc.Args["arguments"].(map[string]any); if toolArgs==nil { toolArgs = map[string]any{} }
+		mcpCall := func(method string, params any, id int) (map[string]any, error) {
+			cmd := exec.Command(s.Command, s.Args...); cmd.Env = append(os.Environ(), s.Env...)
+			stdin,e := cmd.StdinPipe(); if e!=nil { return nil,e }
+			stdout,e := cmd.StdoutPipe(); if e!=nil { return nil,e }
+			cmd.Stderr = os.Stderr
+			if e := cmd.Start(); e!=nil { return nil,e }
+			enc := json.NewEncoder(stdin); dec := json.NewDecoder(bufio.NewReader(stdout))
+			if e := enc.Encode(map[string]any{"jsonrpc":"2.0","id":id,"method":method,"params":params}); e!=nil { _=cmd.Process.Kill(); return nil,e }
+			for { var resp map[string]any; if e:=dec.Decode(&resp); e!=nil { _=cmd.Process.Kill(); return nil,e }; if fmt.Sprint(resp["id"])==fmt.Sprint(id) { _=stdin.Close(); _=cmd.Process.Kill(); return resp,nil } }
+		}
+		_, _ = mcpCall("initialize", map[string]any{"protocolVersion":"2024-11-05","capabilities":map[string]any{},"clientInfo":map[string]any{"name":"zynx","version":version}}, 1)
+		resp, e := mcpCall("tools/call", map[string]any{"name":tool, "arguments":toolArgs}, 2)
+		if e!=nil { err=e } else { bb,_ := json.Marshal(resp); out = string(bb) }
 	default: err = fmt.Errorf("unknown tool: %s", tc.Tool)
 	}
 	if err != nil { return "TOOL ERROR: " + err.Error() }
