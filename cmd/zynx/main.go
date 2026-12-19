@@ -21,13 +21,29 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.1.0"
+const version = "2.3.0"
 
+type Provider struct {
+	Name    string `json:"name"`
+	APIURL  string `json:"apiUrl"`
+	APIKey  string `json:"apiKey,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Type    string `json:"type,omitempty"` // openai-compatible|ollama|openrouter
+}
+type MCPServer struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	Env     []string `json:"env,omitempty"`
+}
 type Config struct {
-	APIURL       string `json:"apiUrl"`
-	Token        string `json:"token"`
-	Model        string `json:"model,omitempty"`
-	SystemPrompt string `json:"systemPrompt,omitempty"`
+	APIURL       string              `json:"apiUrl"`
+	Token        string              `json:"token"`
+	Model        string              `json:"model,omitempty"`
+	SystemPrompt string              `json:"systemPrompt,omitempty"`
+	Provider     string              `json:"provider,omitempty"`
+	Providers    map[string]Provider `json:"providers,omitempty"`
+	MCPServers   map[string]MCPServer `json:"mcpServers,omitempty"`
 }
 
 type chatMsg struct {
@@ -133,12 +149,13 @@ func toolSpecs() string {
 ` + "```" + `
 Tools:
 - read_file {path} -> file contents (text)
-- write_file {path, content} -> writes file
+- write_file {path, content} -> writes/creates file
+- edit_file {path, old, new} -> replace exact text in file
 - list_dir {path?, max?} -> lists directory
 - search_files {query, path?, max?} -> ripgrep/grep search results
 - run_shell {command} -> runs shell command (requires confirmation unless --yes)
 - project_map {path?, max?} -> quick project file map
-Rules: Use tools for real file/system tasks. After tool result, continue. When done, answer normally (no tool block). Never invent tool results.`
+Rules: Use tools for real file/system tasks. Prefer edit_file over write_file for small changes. After tool result, continue. When done, answer normally (no tool block). Never invent tool results.`
 }
 
 func extractToolCall(text string) (*ToolCall, string) {
@@ -149,6 +166,86 @@ func extractToolCall(text string) (*ToolCall, string) {
 	if err := json.Unmarshal([]byte(m[1]), &tc); err != nil || tc.Tool == "" { return nil, text }
 	clean := strings.TrimSpace(re.ReplaceAllString(text, ""))
 	return &tc, clean
+}
+
+type Perms struct {
+	Mode  string            `json:"mode"` // ask|auto
+	Tools map[string]string `json:"tools,omitempty"` // allow|ask|deny
+}
+func permsPath() string { return filepath.Join(homeDir(), ".zynx", "permissions.json") }
+func loadPerms() Perms {
+	b, err := os.ReadFile(permsPath())
+	if err != nil { return Perms{Mode:"ask", Tools: map[string]string{"run_shell":"ask","write_file":"allow","edit_file":"allow","read_file":"allow","list_dir":"allow","search_files":"allow","project_map":"allow"}} }
+	var pr Perms
+	if json.Unmarshal(b,&pr)!=nil { pr = Perms{Mode:"ask"} }
+	if pr.Tools==nil { pr.Tools = map[string]string{} }
+	return pr
+}
+func savePerms(pr Perms) error { if err:=os.MkdirAll(filepath.Dir(permsPath()),0o755); err!=nil { return err }; b,_:=json.MarshalIndent(pr,"","  "); return os.WriteFile(permsPath(),b,0o600) }
+func permAllows(tool string, autoYes bool) bool {
+	pr := loadPerms()
+	if autoYes || pr.Mode=="auto" { return tool!="deny" }
+	v := pr.Tools[tool]
+	if v=="allow" { return true }
+	if v=="deny" { return false }
+	// default: ask for shell/write/edit, allow reads
+	if tool=="run_shell" || tool=="write_file" || tool=="edit_file" { v="ask" } else { v="allow" }
+	if v=="allow" { return true }
+	if v=="deny" { return false }
+	fmt.Fprintf(os.Stderr, "[permission] allow %s? [y/N]: ", tool)
+	reader := bufio.NewReader(os.Stdin); line,_ := reader.ReadString('\n'); line=strings.TrimSpace(strings.ToLower(line))
+	return line=="y" || line=="yes"
+}
+type FileChange struct { Path string `json:"path"`; Before string `json:"before"`; After string `json:"after"`; At string `json:"at"` }
+func changesPath() string { return filepath.Join(homeDir(),".zynx","changes.json") }
+func recordChange(path,before,after string) {
+	if before==after { return }
+	var all []FileChange
+	b,_ := os.ReadFile(changesPath()); _ = json.Unmarshal(b,&all)
+	all = append(all, FileChange{Path:path, Before:before, After:after, At:time.Now().Format(time.RFC3339)})
+	if len(all)>200 { all = all[len(all)-200:] }
+	os.MkdirAll(filepath.Dir(changesPath()),0o755)
+	bb,_ := json.MarshalIndent(all,"","  "); _ = os.WriteFile(changesPath(), bb, 0o600)
+}
+func undoLastChange() (string,error) {
+	b,err := os.ReadFile(changesPath()); if err!=nil { return "", fmt.Errorf("no changes recorded") }
+	var all []FileChange; if err:=json.Unmarshal(b,&all); err!=nil || len(all)==0 { return "", fmt.Errorf("no changes recorded") }
+	last := all[len(all)-1]; all = all[:len(all)-1]
+	bb,_ := json.MarshalIndent(all,"","  "); _ = os.WriteFile(changesPath(), bb, 0o600)
+	if err := os.WriteFile(last.Path, []byte(last.Before), 0o644); err!=nil { return "", err }
+	return "undid " + last.Path, nil
+}
+func showDiff(path, before, after string) {
+	if before==after { fmt.Println("[diff] no changes"); return }
+	b := strings.Split(before, "\n"); a := strings.Split(after, "\n")
+	fmt.Println("[diff]", path)
+	// simple diff: show changed lines with context
+	max := len(b); if len(a)>max { max=len(a) }
+	shown := 0
+	for i:=0;i<max && shown<80;i++ {
+		var bs,as string
+		if i<len(b) { bs=b[i] }
+		if i<len(a) { as=a[i] }
+		if bs==as { continue }
+		if i<len(b) { fmt.Println("-", bs) }
+		if i<len(a) { fmt.Println("+", as) }
+		shown++
+	}
+}
+
+func loadCustomCommands() map[string]string {
+	out := map[string]string{}
+	dirs := []string{filepath.Join(homeDir(),".zynx","commands"), filepath.Join(".zynx","commands")}
+	for _,dir := range dirs {
+		ents,err := os.ReadDir(dir); if err!=nil { continue }
+		for _,e := range ents {
+			if e.IsDir() || !strings.HasSuffix(e.Name(),".md") { continue }
+			b,err := os.ReadFile(filepath.Join(dir,e.Name())); if err!=nil { continue }
+			name := strings.TrimSuffix(e.Name(),".md")
+			out[name] = strings.TrimSpace(string(b))
+		}
+	}
+	return out
 }
 
 func safePath(p string) string {
@@ -173,6 +270,20 @@ func toolWriteFile(args map[string]any) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { return "", err }
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil { return "", err }
 	return "wrote " + p, nil
+}
+func toolEditFile(args map[string]any) (string, error) {
+	p := fmt.Sprint(args["path"])
+	oldStr := fmt.Sprint(args["old"])
+	newStr := fmt.Sprint(args["new"])
+	path := safePath(p)
+	b, err := os.ReadFile(path)
+	if err != nil { return "", err }
+	s := string(b)
+	if !strings.Contains(s, oldStr) { return "", fmt.Errorf("old text not found in %s", p) }
+	if strings.Count(s, oldStr) > 1 { return "", fmt.Errorf("old text appears multiple times in %s; provide more context", p) }
+	ns := strings.Replace(s, oldStr, newStr, 1)
+	if err := os.WriteFile(path, []byte(ns), 0o644); err != nil { return "", err }
+	return "edited " + p, nil
 }
 func toolListDir(args map[string]any) (string, error) {
 	p := fmt.Sprint(args["path"]); if p == "" || p == "<nil>" { p = "." }
@@ -230,13 +341,6 @@ func toolProjectMap(args map[string]any) (string, error) {
 func toolRunShell(args map[string]any, autoYes bool) (string, error) {
 	command := fmt.Sprint(args["command"])
 	if strings.TrimSpace(command) == "" { return "", fmt.Errorf("empty command") }
-	if !autoYes {
-		fmt.Fprintf(os.Stderr, "\n[tool] run_shell: %s\nAllow? [y/N]: ", command)
-		reader := bufio.NewReader(os.Stdin)
-		line, _ := reader.ReadString('\n')
-		line = strings.TrimSpace(strings.ToLower(line))
-		if line != "y" && line != "yes" { return "denied by user", nil }
-	}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" { cmd = exec.Command("powershell", "-NoProfile", "-Command", command) } else { cmd = exec.Command("bash", "-lc", command) }
 	b, err := cmd.CombinedOutput()
@@ -248,11 +352,23 @@ func toolRunShell(args map[string]any, autoYes bool) (string, error) {
 	return out, nil
 }
 func runTool(tc ToolCall, autoYes bool) string {
+	if !permAllows(tc.Tool, autoYes) { return "TOOL ERROR: denied by permission policy" }
 	var out string
 	var err error
 	switch tc.Tool {
 	case "read_file": out, err = toolReadFile(tc.Args)
-	case "write_file": out, err = toolWriteFile(tc.Args)
+	case "write_file":
+		path := safePath(fmt.Sprint(tc.Args["path"]))
+		before := ""
+		if b,e := os.ReadFile(path); e==nil { before = string(b) }
+		out, err = toolWriteFile(tc.Args)
+		if err==nil { after := fmt.Sprint(tc.Args["content"]); recordChange(path,before,after); showDiff(fmt.Sprint(tc.Args["path"]), before, after) }
+	case "edit_file":
+		path := safePath(fmt.Sprint(tc.Args["path"]))
+		before := ""
+		if b,e := os.ReadFile(path); e==nil { before = string(b) }
+		out, err = toolEditFile(tc.Args)
+		if err==nil { if b,e := os.ReadFile(path); e==nil { recordChange(path,before,string(b)); showDiff(fmt.Sprint(tc.Args["path"]), before, string(b)) } }
 	case "list_dir": out, err = toolListDir(tc.Args)
 	case "search_files": out, err = toolSearchFiles(tc.Args)
 	case "project_map": out, err = toolProjectMap(tc.Args)
@@ -299,21 +415,53 @@ func buildSystemPrompt(custom string) string {
 	return p
 }
 
+func compactMessages(msgs []chatMsg) []chatMsg {
+	if len(msgs) <= 8 { return msgs }
+	var system []chatMsg
+	rest := msgs
+	if len(msgs) > 0 && msgs[0].Role == "system" { system = msgs[:1]; rest = msgs[1:] }
+	if len(rest) <= 8 { return msgs }
+	// keep first user message and last 6 messages, summarize middle
+	keepTail := 6
+	if len(rest) < keepTail { keepTail = len(rest) }
+	middle := rest
+	head := []chatMsg{}
+	if len(rest) > 0 { head = rest[:1]; middle = rest[1:len(rest)-keepTail] }
+	tail := rest[len(rest)-keepTail:]
+	summary := "[Context compacted] Earlier conversation summarized for length. "
+	var parts []string
+	for _, m := range middle {
+		if m.Role == "user" { t := m.Content; if len(t) > 120 { t = t[:120]+"..." }; parts = append(parts, "User: "+t) }
+		if m.Role == "assistant" && strings.Contains(m.Content, "TOOL ERROR") { parts = append(parts, "Tool error occurred") }
+	}
+	if len(parts) > 0 {
+		if len(parts) > 8 { parts = parts[len(parts)-8:] }
+		summary += "Key earlier points: " + strings.Join(parts, " | ")
+	}
+	out := append([]chatMsg{}, system...)
+	out = append(out, head...)
+	out = append(out, chatMsg{Role:"assistant", Content: summary})
+	out = append(out, tail...)
+	return out
+}
+
 func trimMessages(msgs []chatMsg, maxChars int) []chatMsg {
 	if len(msgs) == 0 { return msgs }
-	// keep system (first) if present
 	var system []chatMsg
 	rest := msgs
 	if msgs[0].Role == "system" { system = msgs[:1]; rest = msgs[1:] }
-	// drop oldest until under budget
 	total := 0
 	for _, m := range msgs { total += len(m.Content) }
-	for len(rest) > 6 && total > maxChars {
+	for len(rest) > 10 && total > maxChars {
 		total -= len(rest[0].Content)
 		rest = rest[1:]
 	}
 	out := append([]chatMsg{}, system...)
 	out = append(out, rest...)
+	// auto-compact if still large
+	total = 0
+	for _, m := range out { total += len(m.Content) }
+	if total > maxChars || len(out) > 24 { out = compactMessages(out) }
 	return out
 }
 
@@ -391,7 +539,7 @@ func agentRun(history []chatMsg, model string, autoYes bool, jsonOut bool) ([]ch
 }
 
 func printHelp() {
-	fmt.Println("Commands: /new /sessions /use <n> /system <text> /model <name> /json /tools /help /exit")
+	fmt.Println("Commands: /new /sessions /use <n> /system <text> /model <name> /compact /init /json /tools /help /exit")
 }
 
 func runInteractive(model string, system string, autoYes bool, jsonOut bool, sessionID string) error {
@@ -411,6 +559,23 @@ func runInteractive(model string, system string, autoYes bool, jsonOut bool, ses
 		if !in.Scan() { fmt.Println(); _ = saveSession(sess); return nil }
 		line := strings.TrimSpace(in.Text())
 		if line == "" { continue }
+		// custom command expansion
+		if strings.HasPrefix(line, "/") {
+			parts := strings.Fields(line)
+			cmdName := strings.TrimPrefix(parts[0], "/")
+			args := strings.TrimSpace(strings.TrimPrefix(line, parts[0]))
+			cmds := loadCustomCommands()
+			if tpl, ok := cmds[cmdName]; ok {
+				line = tpl
+				if args != "" { line = line + "\n\nArguments: " + args }
+				goto usermsg
+			}
+			if cmdName == "commands" {
+				cmds := loadCustomCommands()
+				if len(cmds)==0 { fmt.Println("No custom commands. Add .md files to ~/.zynx/commands/") } else { for k := range cmds { fmt.Println("/",k) } }
+				continue
+			}
+		}
 		switch {
 		case line == "/exit" || line == "/quit":
 			_ = saveSession(sess); return nil
@@ -422,6 +587,14 @@ func runInteractive(model string, system string, autoYes bool, jsonOut bool, ses
 			fmt.Println(toolSpecs()); continue
 		case line == "/json":
 			jsonOut = !jsonOut; fmt.Println("json output:", jsonOut); continue
+		case line == "/compact":
+			sess.Messages = compactMessages(sess.Messages); _ = saveSession(sess); fmt.Println("Context compacted. Messages:", len(sess.Messages)); continue
+		case line == "/init":
+			cwd,_ := os.Getwd(); target := filepath.Join(cwd, "ZYNX.md")
+			if _,err := os.Stat(target); err == nil { fmt.Println("ZYNX.md already exists."); continue }
+			tpl := "# ZYNX.md\n\n## Project\nDescribe this project.\n\n## Commands\n- build: \n- test: \n- lint: \n\n## Conventions\n- \n"
+			if err := os.WriteFile(target, []byte(tpl), 0o644); err != nil { fmt.Println("Error:", err) } else { fmt.Println("Created ZYNX.md") }
+			continue
 		case strings.HasPrefix(line, "/model "):
 			model = strings.TrimSpace(strings.TrimPrefix(line, "/model ")); fmt.Println("model:", model); continue
 		case strings.HasPrefix(line, "/system "):
@@ -441,6 +614,7 @@ func runInteractive(model string, system string, autoYes bool, jsonOut bool, ses
 			if idx < 0 { fmt.Println("Session not found."); continue }
 			sess = &ss[idx]; if len(sess.Messages)==0 { sess.Messages=[]chatMsg{{Role:"system", Content:buildSystemPrompt(system)}} }; fmt.Println("Switched to", sess.ID); continue
 		}
+		usermsg:
 		if sess.Title == "New session" {
 			t := line; if len(t) > 50 { t = t[:50] }; sess.Title = t
 		}
@@ -606,6 +780,89 @@ func main() {
 		fmt.Println("Set model: zynx config model <id>  or  zynx --model <id>")
 	}})
 
+	root.AddCommand(&cobra.Command{Use:"tui", Short:"Open terminal UI (Bubble Tea)", RunE: func(cmd *cobra.Command, args []string) error {
+		cfg := loadConfig(); model := modelFlag; if model == "" { model = cfg.Model }; return runTUI(model, systemFlag, yesFlag)
+	}})
+	root.AddCommand(&cobra.Command{Use:"provider", Short:"Manage model providers (openai-compatible/ollama/openrouter)", RunE: func(cmd *cobra.Command, args []string) error {
+		cfg := loadConfig(); if cfg.Providers==nil { cfg.Providers = map[string]Provider{} }
+		if len(args)==0 { b,_:=json.MarshalIndent(cfg.Providers,"","  "); fmt.Println(string(b)); fmt.Println("active:", cfg.Provider); return nil }
+		switch args[0] {
+		case "add":
+			if len(args) < 5 { return fmt.Errorf("usage: zynx provider add <name> <type> <apiUrl> <model> [apiKey]") }
+			pr := Provider{Name:args[1], Type:args[2], APIURL:args[3], Model:args[4]}
+			if len(args)>5 { pr.APIKey=args[5] }
+			cfg.Providers[pr.Name]=pr; cfg.Provider=pr.Name; cfg.Model=pr.Model
+			return saveConfig(cfg)
+		case "use":
+			if len(args)<2 { return fmt.Errorf("usage: zynx provider use <name>") }
+			if _,ok:=cfg.Providers[args[1]]; !ok { return fmt.Errorf("unknown provider: %s", args[1]) }
+			cfg.Provider=args[1]; cfg.Model=cfg.Providers[args[1]].Model; if cfg.Providers[args[1]].APIURL!="" { cfg.APIURL=cfg.Providers[args[1]].APIURL }
+			if err:=saveConfig(cfg); err!=nil { return err }; fmt.Println("active provider:", args[1]); return nil
+		default:
+			return fmt.Errorf("usage: zynx provider [add|use] ...")
+		}
+	}})
+
+	root.AddCommand(&cobra.Command{Use:"mcp", Short:"Manage MCP/plugin servers (config)", RunE: func(cmd *cobra.Command, args []string) error {
+		cfg := loadConfig(); if cfg.MCPServers==nil { cfg.MCPServers = map[string]MCPServer{} }
+		if len(args)==0 { b,_:=json.MarshalIndent(cfg.MCPServers,"","  "); fmt.Println(string(b)); return nil }
+		switch args[0] {
+		case "add":
+			if len(args) < 3 { return fmt.Errorf("usage: zynx mcp add <name> <command> [args...]") }
+			s := MCPServer{Name:args[1], Command:args[2], Args:args[3:]}
+			cfg.MCPServers[s.Name]=s; return saveConfig(cfg)
+		case "remove":
+			if len(args)<2 { return fmt.Errorf("usage: zynx mcp remove <name>") }
+			delete(cfg.MCPServers,args[1]); return saveConfig(cfg)
+		default:
+			return fmt.Errorf("usage: zynx mcp [add|remove] ...")
+		}
+	}})
+
+	root.AddCommand(&cobra.Command{Use:"diagnostics", Short:"Run project diagnostics (LSP/linters)", RunE: func(cmd *cobra.Command, args []string) error {
+		cwd,_ := os.Getwd()
+		type check struct{ name string; cmd string; when string }
+		checks := []check{
+			{"go vet","go vet ./...","go.mod"},
+			{"typescript","npx -y tsc --noEmit","tsconfig.json"},
+			{"eslint","npx -y eslint . --ext .js,.ts,.tsx","package.json"},
+		}
+		ran := 0
+		for _,c := range checks {
+			if _,err := os.Stat(filepath.Join(cwd,c.when)); err!=nil { continue }
+			fmt.Println("==>", c.name)
+			cmdParts := strings.Fields(c.cmd)
+			cmd := exec.Command(cmdParts[0], cmdParts[1:]...)
+			cmd.Dir = cwd
+			b,err := cmd.CombinedOutput()
+			out := string(b); if len(out)>8000 { out = out[:8000]+"\n...[truncated]" }
+			fmt.Println(out)
+			if err!=nil { fmt.Println("[fail]", c.name) } else { fmt.Println("[ok]", c.name) }
+			ran++
+		}
+		if ran==0 { fmt.Println("No diagnostics detected. Add config or run tools manually (go vet, tsc, eslint, pyright).") }
+		return nil
+	}})
+
+	root.AddCommand(&cobra.Command{Use:"permissions", Short:"Show/set tool permissions", RunE: func(cmd *cobra.Command, args []string) error {
+		pr := loadPerms()
+		if len(args)==0 { b,_:=json.MarshalIndent(pr,"","  "); fmt.Println(string(b)); return nil }
+		if len(args)==1 && args[0]=="auto" { pr.Mode="auto"; return savePerms(pr) }
+		if len(args)==1 && args[0]=="ask" { pr.Mode="ask"; return savePerms(pr) }
+		if len(args)==2 { if pr.Tools==nil { pr.Tools=map[string]string{} }; pr.Tools[args[0]]=args[1]; return savePerms(pr) }
+		return fmt.Errorf("usage: zynx permissions [auto|ask] | zynx permissions <tool> <allow|ask|deny>")
+	}})
+
+	root.AddCommand(&cobra.Command{Use:"undo", Short:"Undo last file change made by Zynx tools", RunE: func(cmd *cobra.Command, args []string) error {
+		msg,err := undoLastChange(); if err!=nil { return err }; fmt.Println(msg); return nil
+	}})
+	root.AddCommand(&cobra.Command{Use:"changes", Short:"Show recent file changes", RunE: func(cmd *cobra.Command, args []string) error {
+		b,err := os.ReadFile(changesPath()); if err!=nil { fmt.Println("No changes recorded."); return nil }
+		var all []FileChange; _ = json.Unmarshal(b,&all)
+		if len(all)==0 { fmt.Println("No changes recorded."); return nil }
+		for i:=len(all)-1; i>=0 && i>=len(all)-20; i-- { fmt.Println(all[i].At, all[i].Path) }
+		return nil
+	}})
 	root.AddCommand(&cobra.Command{Use:"tune", Short:"Fine-tuning/adapter workflow guide (starter)", Run: func(cmd *cobra.Command, args []string){
 		fmt.Println("Zynx fine-tuning workflow (starter):")
 		fmt.Println("1. Prepare dataset JSONL: {\"messages\":[{\"role\":\"user\",...},{\"role\":\"assistant\",...}]}")
