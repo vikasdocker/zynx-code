@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -31,37 +30,46 @@ type tuiModel struct {
 
 func newTUI(model, system string, autoYes bool) tuiModel {
 	ta := textarea.New()
-	ta.Placeholder = "Ask Zynx... (Enter send, Ctrl+J newline, Ctrl+C quit)"
+	ta.Placeholder = "Message Zynx... (Enter to send, Ctrl+C to quit)"
 	ta.Focus()
-	ta.Prompt = "› "
+	ta.Prompt = "│ "
 	ta.CharLimit = 8000
-	ta.SetHeight(3)
+	ta.SetHeight(1)
 	ta.ShowLineNumbers = false
+	ta.KeyMap.InsertNewline.SetEnabled(false)
 	vp := viewport.New(80, 20)
-	vp.SetContent("Zynx TUI v"+version+"\n\nHi, welcome to Zynx.\nYour personal coding agent.\n\nType a message and press Enter. Ctrl+C quit.")
 	sys := buildSystemPrompt(system)
-	return tuiModel{vp:vp, ta:ta, model:model, system:system, autoYes:autoYes, status:"ready", history: []chatMsg{{Role:"system", Content:sys}}}
+	m := model
+	if m == "" { m = "auto" }
+	t := tuiModel{vp:vp, ta:ta, model:m, system:system, autoYes:autoYes, status:"ready", history: []chatMsg{{Role:"system", Content:sys}}}
+	vp.SetContent(t.renderMessages())
+	return t
 }
 
 func (m tuiModel) Init() tea.Cmd { return textarea.Blink }
 
 func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	var cmds []tea.Cmd
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		headerH := 3
+		footerH := 5
+		vpH := msg.Height - headerH - footerH
+		if vpH < 5 { vpH = 5 }
 		m.vp.Width = msg.Width
-		m.vp.Height = msg.Height - 7
-		m.ta.SetWidth(msg.Width)
+		m.vp.Height = vpH
+		m.ta.SetWidth(msg.Width - 4)
 		m.vp.SetContent(m.renderMessages())
+		m.vp.GotoBottom()
+		return m, nil
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c":
 			return m, tea.Quit
 		case "enter":
-			if m.busy { break }
+			if m.busy { return m, nil }
 			text := strings.TrimSpace(m.ta.Value())
-			if text == "" { break }
+			if text == "" { return m, nil }
 			m.ta.Reset()
 			m.history = append(m.history, chatMsg{Role:"user", Content:text})
 			m.busy = true
@@ -71,16 +79,11 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.vp.GotoBottom()
 			return m, m.streamCmd(text)
 		}
-	case streamMsg:
-		m.reply.WriteString(string(msg))
-		m.status = "streaming..."
-		m.vp.SetContent(m.renderMessages() + "\n\nAssistant:\n" + m.reply.String())
-		m.vp.GotoBottom()
 	case doneMsg:
 		m.busy = false
 		if msg.err != nil {
-			m.status = "error: " + msg.err.Error()
-			m.history = append(m.history, chatMsg{Role:"assistant", Content:"[error] "+msg.err.Error()})
+			m.status = "error"
+			m.history = append(m.history, chatMsg{Role:"assistant", Content:"Error: "+msg.err.Error()})
 		} else {
 			m.status = "ready"
 			if len(msg.history) > 0 { m.history = msg.history } else { m.history = append(m.history, chatMsg{Role:"assistant", Content:msg.reply}) }
@@ -88,16 +91,11 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reply.Reset()
 		m.vp.SetContent(m.renderMessages())
 		m.vp.GotoBottom()
-	case statusMsg:
-		m.status = string(msg)
+		return m, nil
 	}
 	var cmd tea.Cmd
 	m.ta, cmd = m.ta.Update(msg)
-	cmds = append(cmds, cmd)
-	var cmd2 tea.Cmd
-	m.vp, cmd2 = m.vp.Update(msg)
-	cmds = append(cmds, cmd2)
-	return m, tea.Batch(cmds...)
+	return m, cmd
 }
 
 func (m tuiModel) streamCmd(_ string) tea.Cmd {
@@ -112,25 +110,59 @@ func (m tuiModel) streamCmd(_ string) tea.Cmd {
 
 func (m tuiModel) renderMessages() string {
 	var b strings.Builder
-	header := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("10")).Render("Zynx") +
-		lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Render("  model:"+m.model+"  "+m.status)
-	b.WriteString(header + "\n\n")
+	accent := lipgloss.Color("#B1F55A")
+	muted := lipgloss.Color("#7A7A7A")
+	userC := lipgloss.Color("#7DD3FC")
+	asstC := lipgloss.Color("#B1F55A")
+	// welcome block when no user messages
+	hasUser := false
+	for _, msg := range m.history { if msg.Role == "user" { hasUser = true; break } }
+	if !hasUser {
+		logo := lipgloss.NewStyle().Foreground(accent).Bold(true).Render("⚡ Zynx")
+		sub := lipgloss.NewStyle().Foreground(muted).Render("Your personal coding agent")
+		tip := lipgloss.NewStyle().Foreground(lipgloss.Color("#A1A1A1")).Render("Ask anything. Type a prompt below to start.")
+		hints := lipgloss.NewStyle().Foreground(muted).Render("tips:  zynx \"fix this bug\"   •   /init   •   zynx login   •   zynx doctor")
+		box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#2A2A2A")).Padding(1,2).Render(logo + "\n" + sub + "\n\n" + tip + "\n" + hints)
+		b.WriteString(box + "\n")
+		return b.String()
+	}
+
 	for _, msg := range m.history {
 		if msg.Role == "system" { continue }
-		role := "You"
-		color := lipgloss.Color("12")
-		if msg.Role == "assistant" { role = "Zynx"; color = lipgloss.Color("10") }
+		role := "you"
+		color := userC
+		if msg.Role == "assistant" { role = "zynx"; color = asstC }
 		title := lipgloss.NewStyle().Bold(true).Foreground(color).Render(role)
-		content := msg.Content
-		if len(content) > 4000 { content = content[:4000] + "\n...[truncated]" }
-		b.WriteString(title + "\n" + content + "\n\n")
+		content := strings.TrimSpace(msg.Content)
+		if len(content) > 6000 { content = content[:6000] + "\n...[truncated]" }
+		// indent content
+		lines := strings.Split(content, "\n")
+		for i := range lines { lines[i] = "  " + lines[i] }
+		b.WriteString(title + "\n" + strings.Join(lines, "\n") + "\n\n")
 	}
 	return b.String()
 }
 
 func (m tuiModel) View() string {
-	status := lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Render(" " + m.status + "  |  Enter send  Ctrl+C quit  |  zynx doctor  zynx login ")
-	return fmt.Sprintf("%s\n%s\n%s", m.vp.View(), m.ta.View(), status)
+	accent := lipgloss.Color("#B1F55A")
+	muted := lipgloss.Color("#6B6B6B")
+	line := lipgloss.Color("#2A2A2A")
+	w := m.width
+	if w <= 0 { w = 80 }
+
+	brand := lipgloss.NewStyle().Bold(true).Foreground(accent).Render(" Zynx ")
+	model := lipgloss.NewStyle().Foreground(muted).Render("model: " + m.model)
+	status := m.status
+	statusColor := lipgloss.Color("#7A7A7A")
+	if status == "thinking..." { statusColor = lipgloss.Color("#FBBF24") }
+	if status == "error" { statusColor = lipgloss.Color("#F87171") }
+	st := lipgloss.NewStyle().Foreground(statusColor).Render("● " + status)
+	header := lipgloss.NewStyle().BorderStyle(lipgloss.NormalBorder()).BorderBottom(true).BorderForeground(line).Width(w).Render(brand + "  " + model + "  " + st)
+
+	inputBox := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(line).Padding(0,1).Width(w-2).Render(m.ta.View())
+	help := lipgloss.NewStyle().Foreground(muted).Render(" enter send • ctrl+c quit • zynx login • zynx doctor")
+
+	return header + "\n" + m.vp.View() + "\n" + inputBox + "\n" + help
 }
 
 func runTUI(model, system string, autoYes bool) error {
