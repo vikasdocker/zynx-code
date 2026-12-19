@@ -11,7 +11,7 @@ import (
 )
 
 type streamMsg string
-type doneMsg struct{ err error; reply string }
+type doneMsg struct{ err error; reply string; history []chatMsg }
 type statusMsg string
 
 type tuiModel struct {
@@ -83,7 +83,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.history = append(m.history, chatMsg{Role:"assistant", Content:"[error] "+msg.err.Error()})
 		} else {
 			m.status = "ready"
-			m.history = append(m.history, chatMsg{Role:"assistant", Content:msg.reply})
+			if len(msg.history) > 0 { m.history = msg.history } else { m.history = append(m.history, chatMsg{Role:"assistant", Content:msg.reply}) }
 		}
 		m.reply.Reset()
 		m.vp.SetContent(m.renderMessages())
@@ -103,10 +103,10 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m tuiModel) streamCmd(_ string) tea.Cmd {
 	history := trimMessages(append([]chatMsg{}, m.history...), 24000)
 	model := m.model
+	autoYes := m.autoYes
 	return func() tea.Msg {
-		var full strings.Builder
-		err := streamChat(history, model, func(s string) { full.WriteString(s) })
-		return doneMsg{err: err, reply: full.String()}
+		updated, final, err := agentRunWith(history, model, autoYes, false, func(s string){})
+		return doneMsg{err: err, reply: final, history: updated}
 	}
 }
 

@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.6.0"
+const version = "2.7.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -575,32 +575,33 @@ func listSessions() []Session {
 }
 
 func agentRun(history []chatMsg, model string, autoYes bool, jsonOut bool) ([]chatMsg, string, error) {
+	return agentRunWith(history, model, autoYes, jsonOut, nil)
+}
+func agentRunWith(history []chatMsg, model string, autoYes bool, jsonOut bool, emit func(string)) ([]chatMsg, string, error) {
 	maxSteps := 8
 	final := ""
+	print := func(s string){ if jsonOut { return }; if emit!=nil { emit(s) } else { fmt.Print(s) } }
+	logf := func(s string){ if jsonOut { return }; if emit!=nil { emit(s) } else { fmt.Fprint(os.Stderr, s) } }
 	for step := 0; step < maxSteps; step++ {
 		var reply strings.Builder
 		err := streamChat(trimMessages(history, 24000), model, func(s string) {
-			if !jsonOut { fmt.Print(s) }
+			print(s)
 			reply.WriteString(s)
 		})
-		if !jsonOut { fmt.Println() }
+		print("\n")
 		if err != nil { return history, "", err }
 		text := reply.String()
 		final = text
 		tc, clean := extractToolCall(text)
-		// store assistant message (cleaned of tool block if present)
 		assistantText := text
 		if tc != nil && clean != "" { assistantText = clean + "\n\n[tool_call]" }
 		history = append(history, chatMsg{Role:"assistant", Content:assistantText})
 		if tc == nil { return history, final, nil }
-		// execute tool
-		if !jsonOut { fmt.Fprintf(os.Stderr, "\n[tool] %s %v\n", tc.Tool, tc.Args) }
+		logf(fmt.Sprintf("\n[tool] %s %v\n", tc.Tool, tc.Args))
 		result := runTool(*tc, autoYes)
-		if !jsonOut {
-			r := result
-			if len(r) > 800 { r = r[:800] + "\n...[truncated]" }
-			fmt.Fprintf(os.Stderr, "[tool result]\n%s\n\n", r)
-		}
+		r := result
+		if len(r) > 800 { r = r[:800] + "\n...[truncated]" }
+		logf(fmt.Sprintf("[tool result]\n%s\n\n", r))
 		history = append(history, chatMsg{Role:"user", Content:"Tool result for "+tc.Tool+":\n"+result+"\n\nContinue the task."})
 	}
 	return history, final, nil
