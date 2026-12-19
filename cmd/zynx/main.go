@@ -21,7 +21,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "2.5.0"
+const version = "2.6.0"
 
 type Provider struct {
 	Name    string `json:"name"`
@@ -35,6 +35,12 @@ type MCPServer struct {
 	Command string   `json:"command"`
 	Args    []string `json:"args,omitempty"`
 	Env     []string `json:"env,omitempty"`
+}
+type LSPServer struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	Lang    string   `json:"lang,omitempty"`
 }
 type Config struct {
 	APIURL       string              `json:"apiUrl"`
@@ -962,6 +968,70 @@ func main() {
 		for i:=len(all)-1; i>=0 && i>=len(all)-20; i-- { fmt.Println(all[i].At, all[i].Path) }
 		return nil
 	}})
+	root.AddCommand(&cobra.Command{Use:"lsp", Short:"Basic LSP client (hover/definition via stdio)", RunE: func(cmd *cobra.Command, args []string) error {
+		if len(args) < 5 { return fmt.Errorf("usage: zynx lsp <hover|definition> <command> <file> <line> <col> [-- args...]") }
+		action, commandName, file := args[0], args[1], args[2]
+		line := 0; col := 0; fmt.Sscanf(args[3], "%d", &line); fmt.Sscanf(args[4], "%d", &col)
+		cmdArgs := []string{}
+		if len(args) > 5 { cmdArgs = args[5:] }
+		abs, _ := filepath.Abs(file)
+		b, err := os.ReadFile(abs); if err != nil { return err }
+		uri := "file://" + abs
+		proc := exec.Command(commandName, cmdArgs...)
+		stdin, err := proc.StdinPipe(); if err != nil { return err }
+		stdout, err := proc.StdoutPipe(); if err != nil { return err }
+		proc.Stderr = os.Stderr
+		if err := proc.Start(); err != nil { return err }
+		defer proc.Process.Kill()
+		reader := bufio.NewReader(stdout)
+		writeMsg := func(msg any) error {
+			bb,_ := json.Marshal(msg)
+			_, err := fmt.Fprintf(stdin, "Content-Length: %d\r\n\r\n%s", len(bb), bb)
+			return err
+		}
+		readMsg := func() (map[string]any, error) {
+			// read headers
+			length := 0
+			for {
+				lineStr, err := reader.ReadString('\n')
+				if err != nil { return nil, err }
+				lineStr = strings.TrimRight(lineStr, "\r\n")
+				if lineStr == "" { break }
+				if strings.HasPrefix(strings.ToLower(lineStr), "content-length:") {
+					fmt.Sscanf(strings.TrimSpace(lineStr[len("content-length:"):]), "%d", &length)
+				}
+			}
+			if length == 0 { return nil, fmt.Errorf("missing content-length") }
+			buf := make([]byte, length)
+			if _, err := io.ReadFull(reader, buf); err != nil { return nil, err }
+			var out map[string]any
+			if err := json.Unmarshal(buf, &out); err != nil { return nil, err }
+			return out, nil
+		}
+		_ = writeMsg(map[string]any{"jsonrpc":"2.0","id":1,"method":"initialize","params":map[string]any{
+			"processId": os.Getpid(),
+			"rootUri": "file://" + filepath.Dir(abs),
+			"capabilities": map[string]any{},
+		}})
+		_, _ = readMsg() // init response
+		_ = writeMsg(map[string]any{"jsonrpc":"2.0","method":"initialized","params":map[string]any{}})
+		_ = writeMsg(map[string]any{"jsonrpc":"2.0","method":"textDocument/didOpen","params":map[string]any{
+			"textDocument": map[string]any{"uri":uri,"languageId":"plaintext","version":1,"text":string(b)},
+		}})
+		method := "textDocument/hover"
+		if action == "definition" { method = "textDocument/definition" }
+		_ = writeMsg(map[string]any{"jsonrpc":"2.0","id":2,"method":method,"params":map[string]any{
+			"textDocument": map[string]any{"uri":uri},
+			"position": map[string]any{"line":line, "character":col},
+		}})
+		// read until id 2
+		for i:=0;i<10;i++ {
+			resp, err := readMsg(); if err != nil { return err }
+			if fmt.Sprint(resp["id"]) == "2" { bb,_ := json.MarshalIndent(resp,"","  "); fmt.Println(string(bb)); return nil }
+		}
+		return fmt.Errorf("no response")
+	}})
+
 	root.AddCommand(&cobra.Command{Use:"tune", Short:"Fine-tuning/adapter workflow guide (starter)", Run: func(cmd *cobra.Command, args []string){
 		fmt.Println("Zynx fine-tuning workflow (starter):")
 		fmt.Println("1. Prepare dataset JSONL: {\"messages\":[{\"role\":\"user\",...},{\"role\":\"assistant\",...}]}")
