@@ -157,5 +157,5 @@ func (s *Server) handleCliChat(w http.ResponseWriter, r *http.Request) {
 	if !okCharge { s.json(w,429,usageErrorPayload(snap), map[string]string{"Retry-After": fmt.Sprintf("%v", snap["resetSessionIn"])}); return }
 	if tok!=nil { now := store.NowISOms(); tokenID:=tok.ID; _ = s.store.Update(func(db *store.DB) error { for i:=range db.APITokens { if db.APITokens[i].ID==tokenID { db.APITokens[i].LastUsedAt=now } }; return nil }) }
 	temp := 0.3; if body.Temperature!=nil { t:=*body.Temperature; if t<0 { t=0 }; if t>1.2 { t=1.2 }; temp=t }
-	s.relayChat(w,r,clean,temp,nil,"",false)
+	s.relayChat(w,r,clean,temp,nil,"",false,nil)
 }

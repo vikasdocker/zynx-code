@@ -43,6 +43,7 @@ type Chat struct {
 	Messages  []Message `json:"messages"`
 	CreatedAt string    `json:"createdAt"`
 	UpdatedAt string    `json:"updatedAt"`
+	Folder    string    `json:"folder,omitempty"` // Files project folder for code from this chat
 }
 
 type APIToken struct {

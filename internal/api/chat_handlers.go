@@ -111,9 +111,17 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 	temp := 0.7
 	if body.Temperature != nil { t := *body.Temperature; if t < 0 { t = 0 }; if t > 1.2 { t = 1.2 }; temp = t }
 	cid := chatID
-	s.relayChat(w, r, clean, temp, &cid, turnID, false)
+	var after func(string) map[string]any
+	if u != nil && chatID != "" {
+		// signed-in web chats get a Files project: tell the model how to name files,
+		// then save the files it writes once the reply is complete
+		clean = append([]chat.Message{{Role: "system", Content: s.filesPrompt(u, chatID)}}, clean...)
+		user := u
+		after = func(reply string) map[string]any { return s.autoSaveReply(user, chatID, reply) }
+	}
+	s.relayChat(w, r, clean, temp, &cid, turnID, false, after)
 }
-func (s *Server) relayChat(w http.ResponseWriter, r *http.Request, messages []chat.Message, temperature float64, chatID *string, turnID string, retry bool) {
+func (s *Server) relayChat(w http.ResponseWriter, r *http.Request, messages []chat.Message, temperature float64, chatID *string, turnID string, retry bool, after func(string) map[string]any) {
 	ctx := r.Context()
 	progress := r.Header.Get("X-Zynx-Progress") == "1"
 	requestID := r.Header.Get("cf-ray")
@@ -216,6 +224,9 @@ func (s *Server) relayChat(w http.ResponseWriter, r *http.Request, messages []ch
 		title := "New chat"; id := *chatID
 		s.store.View(func(db *store.DB) { for i := range db.Chats { if db.Chats[i].ID == id { title = db.Chats[i].Title; break } } })
 		fmt.Fprintf(w, "data: %s\n\n", mustJSON(map[string]any{"type": "chat_meta", "chatId": *chatID, "title": title}))
+	}
+	if after != nil && assistant != "" {
+		if ev := after(assistant); ev != nil { _ = writeEvent(ev) }
 	}
 	fmt.Fprint(w, "data: [DONE]\n\n")
 	if canFlush { flusher.Flush() }

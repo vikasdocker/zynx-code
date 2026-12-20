@@ -386,6 +386,7 @@
     @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
     ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2b2e35;border-radius:999px;border:2px solid transparent;background-clip:padding-box}::-webkit-scrollbar-track{background:transparent}
   </style>
+  <link rel="stylesheet" href="/ide.css?v=2">
 </head>
 <body>
   <noscript><div style="padding:40px 24px;text-align:center;font-family:sans-serif;color:#f3f4f6">Zynx is an AI chat assistant by Blueflutex. Please turn on JavaScript to log in and chat.</div></noscript>
@@ -451,6 +452,7 @@
           <div class="model-pill">Zynx <details class="model-details"><summary>Model details</summary><span id="modelName">Automatic</span></details></div>
         </div>
         <div class="topbar-right">
+          <button class="icon-btn" id="filesBtn" title="Files" aria-label="Files" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></button>
           <button class="icon-btn" id="cliBtn" title="Zynx Code CLI" aria-label="Zynx Code CLI"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 10 3 2.5L7 15M12.5 15H17"/></svg></button>
           <button class="icon-btn" id="exportBtn" title="Download this chat" aria-label="Download this chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
           <button class="icon-btn" id="clearBtn" title="New chat" aria-label="New chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
@@ -485,6 +487,7 @@
         </div>
       </div>
     </main>
+    <aside class="ide" id="idePanel" aria-label="Files"></aside>
   </div>
 
   <!-- Login prompt (shown after a few guest messages) -->
@@ -637,8 +640,8 @@ function escapeHtml(s){ return (s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'
 function renderMarkdown(text){
   const blocks = [];
   let s = escapeHtml(text||'');
-  s = s.replace(/```([\w+#.-]*)[^\n]*\n([\s\S]*?)(?:```|$)/g, (_,lang,code)=>{
-    blocks.push('<div class="code"><div class="code-head"><span>'+(lang||'code')+'</span><button class="code-copy" type="button">Copy</button></div><pre><code>'+code.replace(/\n$/,'')+'</code></pre></div>');
+  s = s.replace(/```([\w+#.-]*)([^\n]*)\n([\s\S]*?)(?:```|$)/g, (_,lang,info,code)=>{
+    blocks.push('<div class="code" data-lang="'+lang+'" data-info="'+info.replace(/"/g,'&quot;')+'"><div class="code-head"><span>'+(lang||'code')+'</span><button class="code-copy" type="button">Copy</button></div><pre><code>'+code.replace(/\n$/,'')+'</code></pre></div>');
     return '\n\u0000'+(blocks.length-1)+'\u0000\n';
   });
   const inline = (t)=>{
@@ -981,6 +984,7 @@ async function sendMessage(text, retryTurn = text === undefined ? editingTurn : 
         let json;
         try { json=JSON.parse(data); } catch { continue; }
         if(json.error) throw new Error(typeof json.error==='string'?json.error:(json.error.message||'The reply was interrupted.'));
+        if(json.type==='files_saved'){ try{ window.ZynxFiles?.saved(json); }catch{} continue; }
         if(json.type==='chat_meta'){
           activeId=json.chatId;
           if(json.title){ const chat=chats.find(item=>item.id===activeId); if(chat) chat.title=json.title; else chats.unshift({id:activeId,title:json.title,updatedAt:new Date().toISOString()}); }
@@ -1274,5 +1278,6 @@ async function init(){
 }
 init();
 </script>
+<script src="/ide.js?v=2"></script>
 </body>
 </html>
