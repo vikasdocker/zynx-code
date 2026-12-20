@@ -38,6 +38,8 @@ type Server struct {
 	// active web turns
 	turnsMu sync.Mutex
 	turns   map[string]bool
+	// web IDE workspace writes (quota checks must be atomic)
+	filesMu sync.Mutex
 }
 
 type desktopReq struct {
@@ -103,6 +105,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/companion/exec", s.handleCompanionExec)
 	mux.HandleFunc("/api/companion/devices", s.handleCompanionDevices)
 	mux.HandleFunc("/api/companion/ws", s.handleCompanionWS)
+	mux.HandleFunc("/api/files", s.handleFiles)
+	mux.HandleFunc("/api/files/content", s.handleFileContent)
+	mux.HandleFunc("/api/files/mkdir", s.handleFileMkdir)
+	mux.HandleFunc("/api/files/rename", s.handleFileRename)
+	mux.HandleFunc("/api/files/zip", s.handleFilesZip)
 	mux.HandleFunc("/", s.handleStatic)
 	return mux
 }
@@ -208,5 +215,7 @@ func sanitizeUser(u *store.User) map[string]any {
 	return map[string]any{"id": u.ID, "name": u.Name, "email": u.Email, "createdAt": u.CreatedAt}
 }
 func sanitizeChat(c *store.Chat) map[string]any {
-	return map[string]any{"id": c.ID, "title": c.Title, "createdAt": c.CreatedAt, "updatedAt": c.UpdatedAt}
+	m := map[string]any{"id": c.ID, "title": c.Title, "createdAt": c.CreatedAt, "updatedAt": c.UpdatedAt}
+	if c.Folder != "" { m["folder"] = c.Folder }
+	return m
 }
